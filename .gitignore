@@ -4,3 +4,7 @@ __pycache__/
 .fastembed_cache/
 .venv/
 venv/
+.cache/
+.cache-test/
+.attempts/
+.owia/

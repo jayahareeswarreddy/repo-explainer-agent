@@ -4,11 +4,22 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1 --timeout-keep-alive 75
+    healthCheckPath: /healthz
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.2"
       - key: GROQ_API_KEY
         sync: false
       - key: JINA_API_KEY
         sync: false
       - key: GITHUB_TOKEN
         sync: false
+      # Render's proxy appends the client IP; trust exactly one hop for rate limiting.
+      - key: TRUSTED_PROXIES
+        value: "1"
+      # Free instances have 512 MB: keep at most 2 repo indexes in memory.
+      - key: MAX_INDEXES
+        value: "2"
+      - key: CACHE_DIR
+        value: /tmp/repo-explainer-cache
