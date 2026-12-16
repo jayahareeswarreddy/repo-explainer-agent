@@ -32,6 +32,9 @@ _KIND_RULES = [
 ]
 
 
+MAX_NODES = 40  # readable on one screen; larger graphs keep the most important nodes and say so
+
+
 def _kind_for(dirpath: str, files: list[str]) -> str:
     probe = dirpath + "/"
     for kind, rx in _KIND_RULES:
@@ -115,7 +118,7 @@ def build_components(index: RepoIndex, include_aux: bool = False) -> dict:
     groups = _group_files(sorted(paths))
     # flat repos (everything in one or two folders) would collapse into a single
     # box with no arrows; there the files themselves are the components
-    per_file = len(groups) < 3 and 2 < len(paths) <= 60
+    per_file = len(groups) < 3 and len(paths) >= 2  # validate() keeps the most important MAX_NODES
     if per_file:
         groups = {p: [p] for p in paths}
     gid = {g: f"c{i}" for i, g in enumerate(sorted(groups, key=lambda g: (g == "(root)", g)))}
@@ -200,11 +203,21 @@ def validate(diagram: dict, index: RepoIndex) -> list[str]:
             n["url"] = ""
         ids.add(n["id"])
         good_nodes.append(n)
-    diagram["nodes"] = good_nodes[:40]
+    seen = {n["id"] for n in good_nodes}  # valid ids, before the size cap
+    if len(good_nodes) > MAX_NODES:  # keep the most important ones and report the cut
+        keep = {id(n) for n in sorted(good_nodes, key=lambda n: -(n.get("importance") or 0))[:MAX_NODES]}
+        diagram["truncated"] = {"shown": MAX_NODES, "total": len(good_nodes)}
+        good_nodes = [n for n in good_nodes if id(n) in keep]
+    diagram["nodes"] = good_nodes
     ids = {n["id"] for n in diagram["nodes"]}
     good_edges = []
     for e in diagram["edges"]:
-        if e["src"] not in ids or e["dst"] not in ids or e["src"] == e["dst"]:
+        if e["src"] == e["dst"]:
+            problems.append(f"edge {e['id']} dropped")
+            continue
+        if e["src"] not in ids or e["dst"] not in ids:
+            if diagram.get("truncated") and e["src"] in seen and e["dst"] in seen:
+                continue  # an edge to a node left out by the size cap, not an invalid edge
             problems.append(f"edge {e['id']} dropped")
             continue
         e["evidence"] = [x for x in e["evidence"] if x["src"] in index.files and x["dst"] in index.files

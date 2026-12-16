@@ -46,10 +46,12 @@ class Evidence:
 @dataclass
 class EvidenceSet:
     items: list[Evidence] = field(default_factory=list)
+    issued: int = 0  # ids are never reused, even after pack() drops items
 
     def add(self, path: str, start: int, end: int, text: str, reason: str = "", kind: str = "code",
             url: str = "") -> Evidence | None:
-        ev = Evidence(f"S{len(self.items) + 1}", path, start, end, text, reason, kind, url)
+        self.issued += 1
+        ev = Evidence(f"S{self.issued}", path, start, end, text, reason, kind, url)
         self.items.append(ev)
         return ev
 
@@ -109,7 +111,15 @@ def add_chunk(ev: EvidenceSet, index: RepoIndex, path: str, start: int, end: int
 
 # ------------------------------------------------------------------ verification
 
-_SID_CIT = re.compile(r"\[(S\d+)(?::\s*L?(\d+)(?:\s*[-–]\s*L?(\d+))?)?\]", re.I)
+# one source reference: S2, S2:14, S2:14-20, S2:1-4,7-20 (several ranges of one source)
+_RANGE = r"L?\d+(?:\s*[-–]\s*L?\d+)?"
+_REF = rf"S\d+(?:\s*:\s*{_RANGE}(?:\s*,\s*{_RANGE})*)?"
+# a bracketed or parenthesised group of references: [S1], (S2:46-49), [S6:1-6, S5:1-10; S7]
+_SID_GROUP = re.compile(rf"[\[(]\s*{_REF}(?:\s*(?:[,;]|\band\b)\s*{_REF})*\s*[\])]", re.I)
+# a bare reference in prose must carry line numbers (a lone "S2" is too ambiguous)
+_SID_BARE = re.compile(rf"\bS\d+\s*:\s*{_RANGE}(?:\s*,\s*{_RANGE})*", re.I)
+_REF_PARTS = re.compile(r"(S\d+)(?:\s*:\s*((?:L?\d+(?:\s*[-–]\s*L?\d+)?\s*,?\s*)+))?", re.I)
+_RANGE_PARTS = re.compile(r"L?(\d+)(?:\s*[-–]\s*L?(\d+))?")
 _PATH_CIT = re.compile(r"`?((?:[\w.@-]+/)*[\w.@-]+\.[A-Za-z0-9]{1,8}|Dockerfile|Makefile)"
                        r":L?(\d+)(?:\s*[-–]\s*L?(\d+))?`?")
 
@@ -153,28 +163,37 @@ def verify_citations(answer: str, ev: EvidenceSet, index: RepoIndex | None = Non
         verified.setdefault(v.ref, v)
         return v
 
-    def sid_sub(m: re.Match) -> str:
-        e = ev.by_sid(m.group(1))
-        a = int(m.group(2)) if m.group(2) else None
-        b = int(m.group(3)) if m.group(3) else None
-        v = accept(e, a, b) if e else None
-        if not v:
-            unverified.append(m.group(0))
-            return f"`{m.group(0)} (unverified)`"
-        return f"`{v.ref}`" if e.kind == "code" else f"[{e.sid}: {e.path}]"
+    def render_refs(text: str) -> str:
+        """Check every (source, range) in a citation group; each range counts on its own."""
+        rendered = []
+        for rm in _REF_PARTS.finditer(text):
+            sid, ranges = rm.group(1), rm.group(2)
+            e = ev.by_sid(sid)
+            spans = [(int(a), int(b) if b else None) for a, b in _RANGE_PARTS.findall(ranges)] if ranges else [(None, None)]
+            for a, b in spans:
+                v = accept(e, a, b) if e else None
+                label = sid.upper() + (f":{a}" + (f"-{b}" if b else "") if a is not None else "")
+                if not v:
+                    unverified.append(label)
+                    rendered.append(f"`{label} (unverified)`")
+                else:
+                    rendered.append(f"`{v.ref}`" if e.kind == "code" else f"[{e.sid}: {e.path}]")
+        return ", ".join(rendered)
 
-    out = _SID_CIT.sub(sid_sub, answer)
+    out = _SID_GROUP.sub(lambda m: render_refs(m.group(0)), answer)
+    pieces = re.split(r"(`[^`]*`)", out)  # bare references, outside what is already rendered
+    out = "".join(p if p.startswith("`") else _SID_BARE.sub(lambda m: render_refs(m.group(0)), p) for p in pieces)
 
     def path_sub(m: re.Match) -> str:
         raw_path, a = m.group(1), int(m.group(2))
         b = int(m.group(3)) if m.group(3) else a
-        for e in ev.items:
+        if b < a:
+            a, b = b, a
+        for e in ev.items:  # verified only if every cited line was shown (no clipping)
             if e.kind == "code" and (e.path == raw_path or e.path.endswith("/" + raw_path)):
-                lo, hi = max(a, e.start), min(b, e.end)
-                if lo <= hi:
-                    v = accept(e, lo, hi)
-                    if v:
-                        return f"`{v.ref}`"
+                v = accept(e, a, b)
+                if v:
+                    return f"`{v.ref}`"
         if index:  # a real location the model was not shown: keep, but not as verified evidence
             p = index.resolve_path(raw_path)
             if p and b <= index.line_count(p):

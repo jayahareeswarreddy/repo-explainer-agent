@@ -78,8 +78,16 @@ def test_extract_counts_real_bytes_not_headers():
 def test_extract_unzipped_budget():
     s = Settings(cache_dir=".c", max_unzipped_bytes=100)
     z = _zip({f"r/m{i}.py": b"y" * 60 for i in range(5)})
+    files, _, stats = extract_files(z, s)
+    assert sum(len(t) for t in files.values()) <= 100  # never exceeds the uncompressed budget
+    assert len(files) == 1 and stats.skipped_cap == 4
+
+
+def test_extract_budget_still_takes_smaller_files_that_fit():
+    s = Settings(cache_dir=".c", max_unzipped_bytes=100)
+    z = _zip({"r/big1.py": b"a" * 70, "r/big2.py": b"b" * 70, "r/s.py": b"c" * 20})
     files, _, _ = extract_files(z, s)
-    assert len(files) == 2  # stops once the uncompressed budget is spent
+    assert sum(len(t) for t in files.values()) <= 100 and "s.py" in files
 
 
 def test_is_auxiliary():
@@ -155,3 +163,19 @@ def test_ls_remote_missing_repo():
 def test_make_zip_roundtrip():
     files, paths, _ = extract_files(io.BytesIO(make_zip({"a.py": "x = 1\n"})), Settings(cache_dir=".c"))
     assert files == {"a.py": "x = 1\n"}
+
+
+def test_load_dotenv_fills_only_missing_keys(tmp_path, monkeypatch):
+    from repo_explainer.config import load_dotenv
+    env = tmp_path / ".env"
+    env.write_text('# comment\nRX_A=from_file\nRX_B="quoted"\nRX_C=\nRX_D=file\n', encoding="utf-8")
+    for k in ("RX_A", "RX_B", "RX_C"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("RX_D", "real_env")
+    load_dotenv(env)
+    import os
+    assert os.environ["RX_A"] == "from_file" and os.environ["RX_B"] == "quoted"
+    assert "RX_C" not in os.environ          # empty placeholder is ignored
+    assert os.environ["RX_D"] == "real_env"  # real environment wins
+    for k in ("RX_A", "RX_B"):
+        monkeypatch.delenv(k)

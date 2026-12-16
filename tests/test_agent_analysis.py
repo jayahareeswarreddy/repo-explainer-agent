@@ -207,3 +207,24 @@ def test_diagram_nested_repo_keeps_folder_components(store, gh):
     d = diagram.build_components(idx)
     assert d["per_file"] is False
     assert sorted(n["label"] for n in d["nodes"]) == ["api", "core", "web"]
+
+
+def test_diagram_two_connected_files_keep_their_edge(store, gh):
+    gh.files = {"app.py": "from db import connect\n\nconnect()\n", "db.py": "def connect():\n    return 1\n"}
+    idx = store.start("https://github.com/acme/two").wait()
+    d = diagram.build_components(idx)
+    diagram.validate(d, idx)
+    assert len(d["nodes"]) == 2 and len(d["edges"]) == 1
+
+
+def test_diagram_large_flat_repo_reports_truncation(store, gh):
+    gh.files = {f"m{i:02}.py": (f"from m{i + 1:02} import f\n" if i < 49 else "") + "def f():\n    return 1\n"
+                for i in range(50)}
+    idx = store.start("https://github.com/acme/wide").wait()
+    d = diagram.build_components(idx)
+    problems = diagram.validate(d, idx)
+    assert d["per_file"] and len(d["nodes"]) == diagram.MAX_NODES
+    assert d["truncated"] == {"shown": diagram.MAX_NODES, "total": 50}
+    assert problems == [] and d["validation"]["ok"]  # the cap is reported, not mistaken for invalid edges
+    shown = {n["id"] for n in d["nodes"]}
+    assert all(e["src"] in shown and e["dst"] in shown for e in d["edges"])

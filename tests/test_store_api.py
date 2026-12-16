@@ -200,3 +200,40 @@ def test_internal_errors_do_not_leak(settings, monkeypatch):
         _load(c)
         r = c.get("/api/analysis/api", params={"key": KEY})
     assert r.status_code == 500 and "secret" not in r.text
+
+
+def test_finished_jobs_do_not_pin_evicted_indexes(tmp_path):
+    s = Settings(cache_dir=str(tmp_path), max_indexes_in_memory=1)
+    store = IndexStore(s, github=FakeGitHub(settings=s), embedder=None)
+    first = store.start("acme/one")
+    a = first.wait()
+    store.start("acme/two").wait()
+    assert store.get(a.key) is None
+    assert first.index is None              # the job no longer holds the evicted index
+    assert first.summary["key"] == a.key    # but its summary is still reportable
+    assert all(j.index is None or store.get(j.key) is j.index for j in store.jobs.values())
+
+
+def test_unknown_key_never_downloads(settings):
+    gh = FakeGitHub(settings=settings)
+    store = IndexStore(settings, github=gh, embedder=None)
+    with pytest.raises(RepoError) as e:
+        store.ensure("someone/else@" + "b" * 40)
+    assert e.value.status == 404 and gh.downloads == 0
+
+
+def test_read_endpoints_cannot_bypass_ingest_limit(tmp_path):
+    s = Settings(cache_dir=str(tmp_path), max_indexes_in_memory=1, rl_ingest=3)
+    gh = FakeGitHub(settings=s)
+    app = create_app(s, store=IndexStore(s, github=gh, embedder=None), llm=None)
+    with TestClient(app) as c:
+        _load(c, "https://github.com/acme/one")          # ingest 1
+        _load(c, "https://github.com/acme/two")          # ingest 2, evicts acme/one
+        key_one = f"acme/one@{SHA}"
+        assert c.get("/api/tree", params={"key": key_one}).status_code == 200   # rebuild = ingest 3
+        assert c.get("/api/tree", params={"key": key_one}).status_code == 200   # in memory: free
+        c.get("/api/tree", params={"key": f"acme/two@{SHA}"})                    # limit reached
+        r = c.get("/api/tree", params={"key": f"acme/two@{SHA}"})
+        assert r.status_code == 429
+        r = c.get("/api/repo", params={"key": "x/y@" + "c" * 40})
+        assert r.status_code in (404, 429) and gh.downloads == 2
