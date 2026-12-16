@@ -228,3 +228,22 @@ def test_diagram_large_flat_repo_reports_truncation(store, gh):
     assert problems == [] and d["validation"]["ok"]  # the cap is reported, not mistaken for invalid edges
     shown = {n["id"] for n in d["nodes"]}
     assert all(e["src"] in shown and e["dst"] in shown for e in d["edges"])
+
+
+@pytest.mark.parametrize("q,kind", [("hi", "greeting"), ("Hello there!", "greeting"), ("thanks", "thanks"),
+                                    ("ok thanks!", "thanks"), ("what can you do?", "help"),
+                                    ("hi, where is the cart total computed?", None), ("history", None)])
+def test_small_talk_detection(q, kind):
+    assert agent.small_talk(q) == kind
+
+
+def test_greeting_skips_retrieval_and_the_model(index):
+    class Boom:
+        def stream(self, *a, **k):
+            raise AssertionError("small talk must not call the model")
+        complete = stream
+    events = list(agent.answer_events(index, "hi", [], Boom()))
+    assert not [e for e in events if e["type"] == "sources"]
+    done = events[-1]
+    assert done["intent"] == "chat" and done["grounding"] is None and done["citations"] == []
+    assert index.full_name in done["answer"] and "stack trace" in done["answer"]

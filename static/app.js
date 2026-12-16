@@ -6,7 +6,7 @@
 
 const $ = (id) => document.getElementById(id);
 const S = { key: null, summary: null, paths: [], indexed: new Set(), file: null, cy: null,
-            diagram: null, component: null, busy: false, verified: new Map() };
+            diagram: null, component: null, busy: false, verified: new Map(), pending: [] };
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -104,9 +104,24 @@ async function loadRepo(url) {
   } catch (err) {
     [...$("stages").children].forEach((li) => { if (li.className === "active") li.className = "err"; });
     put($("progressMsg"), h("span", { class: "err" }, "⚠ " + err.message));
+    if (S.pending.length) {  // never lose what the user typed
+      $("question").value = S.pending.splice(0).join("\n\n");
+      addMsg("bot", h("div", { class: "muted" }, "Loading failed, so the question was not sent. It is back in the box below."));
+    }
   } finally {
     S.busy = false; $("loadBtn").disabled = false;
+    drainPending();
   }
+}
+
+// Questions asked while a repository is loading wait for it, then go to the new repository.
+function queueQuestion(question) {
+  S.pending.push(question);
+  addMsg("user", h("div", { class: "bubble" }, question));
+  addMsg("bot", h("div", { class: "muted" }, "The repository is still loading. I'll answer this as soon as it's ready."));
+}
+async function drainPending() {
+  while (S.pending.length && S.key && !S.busy) await ask(S.pending.shift());
 }
 
 async function onRepoReady(summary) {
@@ -612,7 +627,7 @@ async function ask(question) {
         steps.classList.add("hidden");
         const toggleSteps = h("button", { class: "btn ghost xs", onclick: () => steps.classList.toggle("hidden") }, `${ev.mode} · ${ev.intent} · steps`);
         const copy = h("button", { class: "btn ghost xs", onclick: () => { navigator.clipboard.writeText(ev.answer); toast("Answer copied"); } }, "Copy");
-        put(meta, groundingBadge(ev), toggleSteps, copy);
+        put(meta, ev.intent === "chat" ? null : groundingBadge(ev), ev.intent === "chat" ? null : toggleSteps, copy);
       } else if (ev.type === "sources") {
         const det = h("details", { class: "sources" }, h("summary", {}, `${ev.sources.length} evidence sources`),
           ...ev.sources.map((s) => h("div", { class: "src" }, h("b", {}, s.sid),
@@ -629,7 +644,13 @@ async function ask(question) {
   }
 }
 
-$("askForm").addEventListener("submit", (e) => { e.preventDefault(); const t = $("question"); const v = t.value; t.value = ""; ask(v); });
+$("askForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const t = $("question"), v = t.value;
+  if (!v.trim()) return;
+  t.value = "";
+  if (S.busy) queueQuestion(v); else ask(v);
+});
 $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("askForm").requestSubmit(); } });
 $("deepMode").addEventListener("change", (e) => { $("askHint").textContent = e.target.checked ? "Deep mode: the agent searches, reads and follows imports (slower)" : "Fast mode: one retrieval + one LLM call"; });
 $("newChat").addEventListener("click", async () => {
