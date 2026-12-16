@@ -6,6 +6,7 @@
 <title>Repo Explainer</title>
 <meta name="description" content="Understand any public GitHub repository: architecture diagrams backed by real imports, cited answers verified against the code, execution traces, API maps and security leads.">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
 </head>
 <body>
 <header class="topbar">
@@ -19,6 +20,7 @@
     <button class="btn" id="loadBtn" type="submit">Load</button>
   </form>
   <a id="repoBadge" class="badge hidden" target="_blank" rel="noopener"></a>
+  <button id="themeBtn" class="btn ghost theme-btn" type="button"></button>
 </header>
 
 <div id="progress" class="progress hidden" role="status" aria-live="polite">
@@ -41,6 +43,7 @@
 
 <div id="workspace" class="workspace hidden">
   <aside class="pane explorer" aria-label="Explorer">
+    <div class="gutter left" data-side="left" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize file panel (drag, arrow keys, double-click to reset)" title="Drag to resize · double-click to reset"></div>
     <div class="tabs small" role="tablist">
       <button role="tab" class="tab active" data-ltab="files">Files</button>
       <button role="tab" class="tab" data-ltab="symbols">Symbols</button>
@@ -109,6 +112,7 @@
   </section>
 
   <section class="pane chat" aria-label="Chat">
+    <div class="gutter right" data-side="right" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize chat panel (drag, arrow keys, double-click to reset)" title="Drag to resize · double-click to reset"></div>
     <div class="chat-head">
       <span>Ask the codebase</span>
       <span class="spacer"></span>

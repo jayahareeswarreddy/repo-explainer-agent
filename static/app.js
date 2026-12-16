@@ -265,8 +265,15 @@ function showCenter(name) {
 document.querySelectorAll("[data-ctab]").forEach((b) => b.addEventListener("click", () => showCenter(b.dataset.ctab)));
 
 /* ------------------------------------------------------------------ diagram */
-const KIND_COLORS = { frontend: "#DCE8F7", api: "#F6DCD4", core: "#DCEBDD", data: "#F6E7C8", infra: "#E5E1DA",
-  test: "#EADCF2", docs: "#EFEBE0", cli: "#D5EEF0", module: "#FFFFFF", file: "#FFFFFF" };
+const KIND_COLORS_BY_THEME = {
+  light: { frontend: "#DCE8F7", api: "#F6DCD4", core: "#DCEBDD", data: "#F6E7C8", infra: "#E5E1DA",
+           test: "#EADCF2", docs: "#EFEBE0", cli: "#D5EEF0", module: "#FFFFFF", file: "#FFFFFF" },
+  dark:  { frontend: "#22344B", api: "#4A2C26", core: "#25402B", data: "#463A22", infra: "#35312B",
+           test: "#3B2C46", docs: "#2F2B24", cli: "#1E3D40", module: "#2A2620", file: "#2A2620" },
+};
+const isDark = () => document.documentElement.dataset.theme === "dark";
+const kindColor = (k) => (KIND_COLORS_BY_THEME[isDark() ? "dark" : "light"][k]) || (isDark() ? "#2A2620" : "#FFFFFF");
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 async function loadDiagram(opts = {}) {
   if (!S.key) return;
@@ -292,6 +299,7 @@ function renderDiagram(d) {
     : (d.per_file ? `${d.nodes.length} files (flat layout: one box per file) · ${d.edges.length} imports`
                   : `${d.nodes.length} components · ${d.edges.length} dependencies from ${d.file_edges} import statements`) +
       (v.ok === false ? ` · ${v.problems.length} invalid parts removed` : " · validated");
+  if (d.truncated) $("diagTitle").textContent += ` · showing the ${d.truncated.shown} most important of ${d.truncated.total}`;
   const sum = $("diagSummary");
   if (!fileLevel && d.summary) { sum.textContent = "✦ " + d.summary; sum.classList.remove("hidden"); } else sum.classList.add("hidden");
   $("diagDetail").classList.add("hidden");
@@ -309,16 +317,16 @@ function renderDiagram(d) {
   S.cy = cytoscape({
     container: $("cy"), elements: els, minZoom: 0.15, maxZoom: 3,
     style: [
-      { selector: "node", style: { shape: "round-rectangle", "background-color": (n) => KIND_COLORS[n.data("kind")] || "#fff",
-        "border-color": "#8F826A", "border-width": "data(border)", label: "data(label)", "text-wrap": "wrap", "text-max-width": "data(w)",
-        "font-family": "ui-monospace, Consolas, monospace", "font-size": 11, color: "#2A2722", "text-valign": "center",
+      { selector: "node", style: { shape: "round-rectangle", "background-color": (n) => kindColor(n.data("kind")),
+        "border-color": isDark() ? "#7A6F5C" : "#8F826A", "border-width": "data(border)", label: "data(label)", "text-wrap": "wrap", "text-max-width": "data(w)",
+        "font-family": "ui-monospace, Consolas, monospace", "font-size": 11, color: cssVar("--fg"), "text-valign": "center",
         width: "data(w)", height: "data(hgt)", padding: "6px" } },
-      { selector: "edge", style: { width: (e) => Math.min(6, 1 + Math.log2(e.data("count") || 1)), "line-color": "#B5A88F",
-        "target-arrow-color": "#B5A88F", "target-arrow-shape": "triangle", "curve-style": "bezier", label: "data(label)",
-        "font-size": 9, color: "#6E6657", "text-background-color": "#F7F2E7", "text-background-opacity": 1, "text-background-padding": 2 } },
+      { selector: "edge", style: { width: (e) => Math.min(6, 1 + Math.log2(e.data("count") || 1)), "line-color": isDark() ? "#6E6555" : "#B5A88F",
+        "target-arrow-color": isDark() ? "#6E6555" : "#B5A88F", "target-arrow-shape": "triangle", "curve-style": "bezier", label: "data(label)",
+        "font-size": 9, color: cssVar("--mfg"), "text-background-color": cssVar("--code-bg"), "text-background-opacity": 1, "text-background-padding": 2 } },
       { selector: ".faded", style: { opacity: 0.18 } },
-      { selector: "node:selected", style: { "border-color": "#4F6B54", "border-width": 4 } },
-      { selector: "edge.hot", style: { "line-color": "#4F6B54", "target-arrow-color": "#4F6B54", width: 3 } },
+      { selector: "node:selected", style: { "border-color": cssVar("--accent"), "border-width": 4 } },
+      { selector: "edge.hot", style: { "line-color": cssVar("--accent"), "target-arrow-color": cssVar("--accent"), width: 3 } },
     ],
     layout: window.cytoscapeDagre ? { name: "dagre", rankDir: "LR", nodeSep: 30, rankSep: 70, padding: 20 }
                                   : { name: "cose", padding: 20, animate: false },
@@ -334,7 +342,7 @@ function renderDiagram(d) {
     else openFile((d.nodes.find((n) => n.id === id) || {}).path || id);
   });
   const kinds = [...new Set(d.nodes.map((n) => n.kind))];
-  put($("diagLegend"), ...kinds.map((k) => h("span", {}, h("i", { style: `background:${KIND_COLORS[k] || "#fff"}` }), k)),
+  put($("diagLegend"), ...kinds.map((k) => h("span", {}, h("i", { style: `background:${kindColor(k)}` }), k)),
     h("span", {}, "· arrow = imports (number = import statements) · click for evidence · double-click to drill in"));
   S.cyData = d;
 }
@@ -385,7 +393,7 @@ $("diagExport").addEventListener("click", async (e) => {
   const kind = e.target.dataset.exp; if (!kind || !S.cyData) return;
   $("diagExport").hidden = true;
   const base = (S.summary.repo || "diagram").replace("/", "_");
-  if (kind === "png") download(S.cy.png({ full: true, scale: 2, bg: "#F7F2E7", output: "blob" }), `${base}-architecture.png`);
+  if (kind === "png") download(S.cy.png({ full: true, scale: 2, bg: cssVar("--code-bg"), output: "blob" }), `${base}-architecture.png`);
   if (kind === "json") download(new Blob([JSON.stringify(S.cyData, null, 2)], { type: "application/json" }), `${base}-graph.json`);
   if (kind === "mermaid") { await navigator.clipboard.writeText(S.cyData.mermaid || ""); toast("Mermaid source copied"); }
 });
@@ -629,6 +637,82 @@ $("newChat").addEventListener("click", async () => {
   await post("/api/session/reset", { key: S.key });
   put($("messages"), h("div", { class: "muted" }, "New conversation."));
 });
+
+/* ------------------------------------------------------------------ resizable panes */
+const PANES = { left: { prop: "--wl", min: 160, max: 560, el: ".pane.explorer" },
+                right: { prop: "--wr", min: 280, max: 820, el: ".pane.chat" } };
+const CENTER_MIN = 360;
+let cyResizeQueued = false;
+function refitCanvas() {
+  if (cyResizeQueued || !S.cy) return;
+  cyResizeQueued = true;
+  requestAnimationFrame(() => { cyResizeQueued = false; if (S.cy) S.cy.resize(); });
+}
+function setPaneWidth(side, px, save = true) {
+  const ws = $("workspace"), p = PANES[side], other = PANES[side === "left" ? "right" : "left"];
+  const otherW = ws.querySelector(other.el).getBoundingClientRect().width;
+  const room = ws.clientWidth - otherW - CENTER_MIN;
+  const w = Math.round(Math.max(p.min, Math.min(p.max, room, px)));
+  ws.style.setProperty(p.prop, w + "px");
+  if (save) try { localStorage.setItem("rx_pane_" + side, String(w)); } catch { /* storage disabled */ }
+  refitCanvas();
+}
+function resetPane(side) {
+  $("workspace").style.removeProperty(PANES[side].prop);
+  try { localStorage.removeItem("rx_pane_" + side); } catch { /* storage disabled */ }
+  refitCanvas();
+}
+document.querySelectorAll(".gutter").forEach((g) => {
+  const side = g.dataset.side;
+  const widthAt = (x) => { const r = $("workspace").getBoundingClientRect(); return side === "left" ? x - r.left : r.right - x; };
+  g.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); g.setPointerCapture(e.pointerId);
+    g.classList.add("dragging"); document.body.classList.add("resizing");
+  });
+  g.addEventListener("pointermove", (e) => { if (g.hasPointerCapture(e.pointerId)) setPaneWidth(side, widthAt(e.clientX), false); });
+  const end = (e) => {
+    if (!g.hasPointerCapture(e.pointerId)) return;
+    g.releasePointerCapture(e.pointerId);
+    g.classList.remove("dragging"); document.body.classList.remove("resizing");
+    setPaneWidth(side, widthAt(e.clientX));
+  };
+  g.addEventListener("pointerup", end);
+  g.addEventListener("pointercancel", end);
+  g.addEventListener("dblclick", () => resetPane(side));
+  g.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const cur = $("workspace").querySelector(PANES[side].el).getBoundingClientRect().width;
+    const grow = (e.key === "ArrowRight") === (side === "left");
+    setPaneWidth(side, cur + (grow ? 1 : -1) * (e.shiftKey ? 64 : 16));
+  });
+});
+function restorePanes() {
+  for (const side of Object.keys(PANES)) {
+    let v = null;
+    try { v = localStorage.getItem("rx_pane_" + side); } catch { /* storage disabled */ }
+    if (v && /^\d+$/.test(v)) $("workspace").style.setProperty(PANES[side].prop, v + "px");
+  }
+}
+restorePanes();
+// canvas size changes (detail panel, drag handles, window) need cytoscape to re-measure
+if (window.ResizeObserver) new ResizeObserver(refitCanvas).observe($("cy"));
+
+/* ------------------------------------------------------------------ theme */
+function paintThemeButton() {
+  const dark = isDark(), b = $("themeBtn");
+  b.textContent = dark ? "\u2600" : "\u263E";
+  const label = dark ? "Switch to light theme" : "Switch to dark theme";
+  b.title = label; b.setAttribute("aria-label", label);
+}
+$("themeBtn").addEventListener("click", () => {
+  const next = isDark() ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("rx_theme", next); } catch { /* storage disabled */ }
+  paintThemeButton();
+  if (S.cy && S.cyData) renderDiagram(S.cyData);  // canvas colours are not CSS, redraw
+});
+paintThemeButton();
 
 /* ------------------------------------------------------------------ boot */
 $("loadForm").addEventListener("submit", (e) => { e.preventDefault(); const v = $("repoInput").value.trim(); if (v) loadRepo(v); });
