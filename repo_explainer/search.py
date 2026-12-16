@@ -92,14 +92,18 @@ def hybrid_search(query: str, bm25: BM25, matrix: np.ndarray | None, qvec: np.nd
                   pool: int = 50, allowed: set[int] | None = None) -> list[Hit]:
     qt = tokenize(query)
     bm = bm25.scores(qt)
-    bm_order = [int(i) for i in np.argsort(-bm)[:pool] if bm[i] > 0]
+    # restrict BEFORE taking the top of each ranking, so a path filter cannot starve the results
+    cand = np.array(sorted(allowed), dtype=int) if allowed is not None else np.arange(len(bm))
+    if not len(cand):
+        return []
+    bm_c = bm[cand]
+    bm_order = [int(cand[j]) for j in np.argsort(-bm_c)[:pool] if bm_c[j] > 0]
     dense_order: list[int] = []
     if matrix is not None and qvec is not None and len(matrix):
-        sims = matrix @ qvec
-        dense_order = [int(i) for i in np.argsort(-sims)[:pool]]
-    if allowed is not None:
-        bm_order = [i for i in bm_order if i in allowed]
-        dense_order = [i for i in dense_order if i in allowed]
+        embedded = cand[np.any(matrix[cand] != 0, axis=1)]  # chunks past the embedding cap have no vector
+        if len(embedded):
+            sims = matrix[embedded] @ qvec
+            dense_order = [int(embedded[j]) for j in np.argsort(-sims)[:pool]]
     fused = rrf([r for r in (bm_order, dense_order) if r])
 
     # exact identifier / path mentions in the question are strong evidence

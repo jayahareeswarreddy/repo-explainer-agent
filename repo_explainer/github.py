@@ -363,10 +363,14 @@ def extract_files(archive, settings: Settings = SETTINGS) -> tuple[dict[str, str
             if len(files) >= settings.max_files or budget <= 0:
                 stats.skipped_cap += 1
                 continue
+            limit = min(settings.max_file_bytes, budget)
             with zf.open(info) as fh:
-                raw = fh.read(settings.max_file_bytes + 1)  # real bytes, not the header's claim
-            if len(raw) > settings.max_file_bytes:
-                stats.skipped_size += 1
+                raw = fh.read(limit + 1)  # real bytes, not the header's claim; never more than the budget left
+            if len(raw) > limit:
+                if limit < settings.max_file_bytes:  # fits the per-file cap but not what is left of the total
+                    stats.skipped_cap += 1
+                else:
+                    stats.skipped_size += 1
                 continue
             if b"\x00" in raw[:8192]:
                 stats.skipped_binary += 1

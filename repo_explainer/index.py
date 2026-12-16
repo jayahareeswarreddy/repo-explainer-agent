@@ -19,7 +19,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
@@ -167,7 +167,9 @@ class BuildJob:
         self.events: list[dict] = []
         self.cond = threading.Condition()
         self.done = False
-        self.index: RepoIndex | None = None
+        self.index: RepoIndex | None = None  # cleared when the store evicts it, so jobs never pin memory
+        self.key: str | None = None
+        self.summary: dict | None = None
         self.error: RepoError | None = None
         self.created = time.time()
 
@@ -181,6 +183,8 @@ class BuildJob:
     def finish(self, index: RepoIndex | None = None, error: RepoError | None = None):
         with self.cond:
             self.index, self.error, self.done = index, error, True
+            if index is not None:
+                self.key, self.summary = index.key, index.summary()
             self.cond.notify_all()
 
     def wait(self, timeout: float = 600) -> RepoIndex:
@@ -189,6 +193,8 @@ class BuildJob:
         if self.error:
             raise self.error
         if not self.index:
+            if self.done:
+                raise RepoError("That index was released from memory; load the repository again.", 409)
             raise RepoError("Indexing timed out.", 504)
         return self.index
 
@@ -244,8 +250,11 @@ class IndexStore:
         threading.Thread(target=self._run, args=(job, ref), daemon=True).start()
         return job
 
-    def ensure(self, key: str) -> RepoIndex:
-        """Return the index for a key, rebuilding from the snapshot if it was evicted."""
+    def ensure(self, key: str, admit: Callable[[], None] | None = None) -> RepoIndex:
+        """Return the index for a key. If it was evicted, rebuild it from the local
+        snapshot only: a key alone never triggers a download, so read endpoints cannot
+        be used to fetch arbitrary repositories. `admit` runs only when this call is the
+        one that actually rebuilds (callers use it to charge a rate limit)."""
         idx = self.get(key)
         if idx:
             return idx
@@ -253,7 +262,7 @@ class IndexStore:
         if not m:
             raise RepoError("Unknown repository index; load the repo again.", 404)
         job = BuildJob(key)
-        self._run(job, RepoRef(m.group(1), m.group(2), m.group(3)))
+        self._run(job, RepoRef(m.group(1), m.group(2), m.group(3)), allow_download=False, admit=admit)
         return job.wait()
 
     # --- internals --------------------------------------------------------
@@ -268,7 +277,8 @@ class IndexStore:
             self.ref_cache.clear()
         return label, sha
 
-    def _run(self, job: BuildJob, ref: RepoRef):
+    def _run(self, job: BuildJob, ref: RepoRef, allow_download: bool = True,
+             admit: Callable[[], None] | None = None):
         try:
             job.emit("resolve", message=f"Resolving {ref.full_name}")
             label, sha = self._resolve(ref)
@@ -293,12 +303,17 @@ class IndexStore:
                 job.finish(owner_job.wait())
                 return
             try:
+                if admit:
+                    admit()
                 with self.slots:
-                    idx = self._build(job, ref, label, sha)
+                    idx = self._build(job, ref, label, sha, allow_download)
                 with self.lock:
                     self.lru[key] = idx
                     while len(self.lru) > self.s.max_indexes_in_memory:
-                        self.lru.popitem(last=False)
+                        evicted, _ = self.lru.popitem(last=False)
+                        for j in self.jobs.values():  # finished jobs keep only their summary
+                            if j.index is not None and j.key == evicted:
+                                j.index = None
                 job.emit("done", message="Ready", summary=idx.summary())
                 job.finish(idx)
             finally:
@@ -316,7 +331,7 @@ class IndexStore:
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", f"{ref.owner}__{ref.name}__{sha}")
         return os.path.join(self.snap_dir, safe + ".json.gz")
 
-    def _build(self, job: BuildJob, ref: RepoRef, label: str, sha: str) -> RepoIndex:
+    def _build(self, job: BuildJob, ref: RepoRef, label: str, sha: str, allow_download: bool = True) -> RepoIndex:
         snap = self._snap_path(ref, sha)
         files = all_paths = None
         stats: dict = {}
@@ -329,6 +344,8 @@ class IndexStore:
             except (OSError, ValueError, KeyError):
                 files = None
         if files is None:
+            if not allow_download:
+                raise RepoError("This repository is no longer loaded on the server; load it again.", 404)
             job.emit("download", message="Downloading archive", bytes=0)
             archive = self.gh.download_archive(
                 ref, sha, progress=lambda n: job.emit("download", bytes=n, message=f"Downloading {n / 2**20:.1f} MB")
