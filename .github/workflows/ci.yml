@@ -23,7 +23,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Lint
         run: ruff check repo_explainer tests app.py eval
-      - name: Tests (offline: fake GitHub, scripted LLM, hash embeddings)
+      - name: "Tests (offline: fake GitHub, scripted LLM, hash embeddings)"
         run: pytest
       - name: Static security analysis
         run: bandit -q -r repo_explainer app.py -c pyproject.toml

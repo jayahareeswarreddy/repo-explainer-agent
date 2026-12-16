@@ -121,10 +121,14 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
             return JSONResponse({"error": "Rate limit reached. Please wait a few minutes."}, status_code=429)
         return None
 
-    def get_index(key: str) -> RepoIndex:
+    def get_index(key: str, request: Request) -> RepoIndex:
         if not re.match(KEY_RE, key or ""):
             raise RepoError("Invalid repository key.", 400)
-        return store.ensure(key)
+
+        def admit():  # rebuilding an evicted index costs as much as an ingest: charge it like one
+            if not limiter.allow(client_ip(request), "ingest", settings.rl_ingest):
+                raise RepoError("Rate limit reached. Please wait a few minutes.", 429)
+        return store.ensure(key, admit=admit)
 
     @app.exception_handler(RepoError)
     async def repo_error(_req, exc: RepoError):
@@ -181,25 +185,25 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
                     yield ": keep-alive\n\n"
                     continue
                 yield sse({"type": "progress", **ev})
-            if job.index:
-                yield sse({"type": "ready", "summary": job.index.summary()})
+            if job.summary:
+                yield sse({"type": "ready", "summary": job.summary})
             else:
                 yield sse({"type": "error", "message": str(job.error) if job.error else "Indexing failed."})
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.get("/api/repo")
-    def repo_summary(key: str):
-        idx = get_index(key)
+    def repo_summary(key: str, request: Request):
+        idx = get_index(key, request)
         return {**idx.summary(), "entry_points": idx.graph.entry_points[:8]}
 
     @app.get("/api/tree")
-    def tree(key: str):
-        return {"tree": get_index(key).tree()}
+    def tree(key: str, request: Request):
+        return {"tree": get_index(key, request).tree()}
 
     @app.get("/api/file")
-    def read_file(key: str, path: str = Query(max_length=500)):
-        idx = get_index(key)
+    def read_file(key: str, request: Request, path: str = Query(max_length=500)):
+        idx = get_index(key, request)
         p = idx.resolve_path(path)
         if not p:
             raise RepoError("File not indexed (binary, too large, or outside the selection).", 404)
@@ -211,8 +215,8 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
                 "external": dict(idx.graph.external.get(p, {})), "url": idx.github_url(p)}
 
     @app.get("/api/symbols")
-    def symbols(key: str, q: str = Query("", max_length=100)):
-        idx = get_index(key)
+    def symbols(key: str, request: Request, q: str = Query("", max_length=100)):
+        idx = get_index(key, request)
         ql = q.lower()
         out = []
         for name, defs in idx.graph.symbols.items():
@@ -224,8 +228,8 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
         return {"symbols": out[:50]}
 
     @app.get("/api/search")
-    def search(key: str, q: str = Query(min_length=1, max_length=300)):
-        idx = get_index(key)
+    def search(key: str, request: Request, q: str = Query(min_length=1, max_length=300)):
+        idx = get_index(key, request)
         hits = idx.search(q, k=12)
         return {"results": [{"path": idx.chunks[h.chunk_id].path, "start": idx.chunks[h.chunk_id].start,
                              "end": idx.chunks[h.chunk_id].end, "symbols": idx.chunks[h.chunk_id].symbols,
@@ -238,7 +242,7 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
         blocked = limited(request, "ask", settings.rl_ask)
         if blocked:
             return blocked
-        idx = get_index(req.key)
+        idx = get_index(req.key, request)
         sess = session_for(request)
         hist = sess.history(idx.key)
         result = answer(idx, req.question, list(hist), model, deep=req.deep)
@@ -250,7 +254,7 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
         blocked = limited(request, "ask", settings.rl_ask)
         if blocked:
             return blocked
-        idx = get_index(req.key)
+        idx = get_index(req.key, request)
         sess = session_for(request)
         hist = sess.history(idx.key)
 
@@ -279,9 +283,9 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
 
     # ---------------------------------------------------------------- diagrams
     @app.get("/api/diagram")
-    def get_diagram(key: str, enrich: bool = False, include_aux: bool = False,
+    def get_diagram(key: str, request: Request, enrich: bool = False, include_aux: bool = False,
                     component: str | None = Query(None, max_length=20)):
-        idx = get_index(key)
+        idx = get_index(key, request)
 
         def build():
             d = diagram.build_components(idx, include_aux=include_aux)
@@ -304,7 +308,7 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
     # ---------------------------------------------------------------- analyses
     @app.get("/api/analysis/{kind}")
     def run_analysis(kind: str, key: str, request: Request, narrate: bool = False):
-        idx = get_index(key)
+        idx = get_index(key, request)
         if narrate:
             blocked = limited(request, "ask", settings.rl_ask)
             if blocked:
@@ -325,7 +329,7 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
 
     @app.post("/api/trace")
     def trace(req: TraceReq, request: Request):
-        idx = get_index(req.key)
+        idx = get_index(req.key, request)
         t = analysis.trace(idx, req.symbol)
         if req.narrate:
             blocked = limited(request, "ask", settings.rl_ask)
@@ -339,7 +343,7 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
         blocked = limited(request, "ask", settings.rl_ask)
         if blocked:
             return blocked
-        idx = get_index(req.key)
+        idx = get_index(req.key, request)
         return cached((idx.key, "compare", req.base, req.head, bool(model)),
                       lambda: analysis.compare(idx, store.gh, req.base, req.head, model))
 
@@ -365,7 +369,7 @@ def create_app(settings: Settings = SETTINGS, store: IndexStore | None = None,
         blocked = limited(request, "ask", settings.rl_ask)
         if blocked:
             return blocked
-        idx = get_index(sess.current_key)
+        idx = get_index(sess.current_key, request)
         hist = sess.history(idx.key)
         result = answer(idx, req.question, list(hist), model, deep=req.deep)
         hist.append((req.question, result.get("answer", "")))
