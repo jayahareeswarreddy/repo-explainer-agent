@@ -27,6 +27,7 @@ With no LLM key, the app still works. Answers fall back to the verified evidence
 ## Features
 
 - **Architecture diagram.** Components are grouped from the directory structure. Edges are aggregated from resolved imports, and each edge carries the `file:line` import statements behind it.
+  - Flat repositories (everything in one or two folders) get one box per file instead of a single box with no arrows.
   - The graph is validated before rendering. Optional LLM labels may only name ids that already exist; they cannot add nodes or edges.
   - Interactive: click a node to see its files and evidence, drill into a component to see a file-level graph, zoom and pan.
   - Export as PNG, Mermaid or JSON.
@@ -47,6 +48,8 @@ With no LLM key, the app still works. Answers fall back to the verified evidence
   - Syntax-highlighted source viewer with line highlighting.
   - Live indexing progress (resolve → download → parse → graph → embed).
   - Shareable URLs (`?repo=owner/repo/tree/branch`).
+  - Resizable panels: drag the handles between the file explorer, the main view and the chat (or use the arrow keys). Sizes are remembered, and double-clicking a handle resets it.
+  - Light and dark themes. The theme follows your system setting until you pick one with the sun/moon button, and the diagram redraws in matching colours.
   - Mobile layout.
 - **MCP server.** Exposes the same capabilities to Claude Code, Cursor or any MCP client (see below).
 
@@ -97,13 +100,15 @@ The bugs found in v1 and how each was fixed: [docs/AUDIT.md](docs/AUDIT.md).
 ```bash
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env                               # optional: GROQ_API_KEY, JINA_API_KEY
+cp .env.example .env                               # optional: add GROQ_API_KEY, JINA_API_KEY
 python app.py                                      # http://127.0.0.1:8050
 ```
 
 Paste a repo (`pallets/flask`, a GitHub URL, or `owner/repo/tree/branch`) and press **Load**.
 
 Free keys: Groq at https://console.groq.com and Jina at https://jina.ai/embeddings. Both are optional.
+
+The app reads `.env` from the project folder on every start, so keys only need to be added once. Variables already set in the environment (for example on Render) take priority, and empty values are ignored. `.env` is gitignored.
 
 ## Environment variables
 
