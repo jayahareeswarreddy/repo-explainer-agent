@@ -113,6 +113,11 @@ def build_components(index: RepoIndex, include_aux: bool = False) -> dict:
     if not paths:
         paths = list(index.files)
     groups = _group_files(sorted(paths))
+    # flat repos (everything in one or two folders) would collapse into a single
+    # box with no arrows; there the files themselves are the components
+    per_file = len(groups) < 3 and 2 < len(paths) <= 60
+    if per_file:
+        groups = {p: [p] for p in paths}
     gid = {g: f"c{i}" for i, g in enumerate(sorted(groups, key=lambda g: (g == "(root)", g)))}
     file_group = {p: gid[g] for g, ps in groups.items() for p in ps}
 
@@ -126,12 +131,17 @@ def build_components(index: RepoIndex, include_aux: bool = False) -> dict:
             ext.update(index.graph.external.get(p, {}))
         langs = Counter(posixpath.splitext(p)[1].lstrip(".") for p in ps)
         dirpath = "" if g in {"(root)", "(other)"} else g
+        if per_file:
+            label = posixpath.basename(g)
+        else:
+            label = g if g not in {"(root)", "(other)"} else ("root files" if g == "(root)" else "other")
         nodes.append({
-            "id": gid[g], "label": g if g not in {"(root)", "(other)"} else ("root files" if g == "(root)" else "other"),
+            "id": gid[g], "label": label,
             "path": dirpath, "kind": _kind_for(dirpath, ps), "files": sorted(ps)[:200], "file_count": len(ps),
             "languages": langs.most_common(3), "symbols": syms[:8], "external": [k for k, _ in ext.most_common(6)],
             "importance": round(sum(index.graph.rank.get(p, 0) for p in ps) * 100, 2),
-            "url": f"https://github.com/{index.owner}/{index.name}/tree/{index.sha}/{dirpath}" if dirpath else
+            "url": index.github_url(g) if per_file else
+                   f"https://github.com/{index.owner}/{index.name}/tree/{index.sha}/{dirpath}" if dirpath else
                    f"https://github.com/{index.owner}/{index.name}/tree/{index.sha}",
             "description": "",
         })
@@ -146,7 +156,8 @@ def build_components(index: RepoIndex, include_aux: bool = False) -> dict:
                            for e in es[:8]]}
              for (a, b), es in sorted(agg.items(), key=lambda kv: -len(kv[1]))]
     return {"repo": index.full_name, "sha": index.sha, "level": "component", "nodes": nodes, "edges": edges,
-            "file_edges": len(index.graph.edges), "summary": "", "enriched": False, "include_aux": include_aux}
+            "file_edges": len(index.graph.edges), "summary": "", "enriched": False, "include_aux": include_aux,
+            "per_file": per_file}
 
 
 def file_level(index: RepoIndex, component: dict) -> dict:

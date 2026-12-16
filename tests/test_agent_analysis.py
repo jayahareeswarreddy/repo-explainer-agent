@@ -181,3 +181,29 @@ def test_component_grouping_balances():
 
 def test_json_dump_of_results(index, llm):
     json.dumps(agent.answer(index, "q", [], llm))  # API responses must be serialisable
+
+
+def test_diagram_flat_repo_uses_one_box_per_file(store, gh):
+    # every file at the root: grouping by folder would give one box and no arrows
+    gh.files = {
+        "app.py": "from db import connect\nfrom auth import login\n\ndef main():\n    connect()\n    login()\n",
+        "db.py": "import sqlite3\n\ndef connect():\n    return sqlite3.connect(':memory:')\n",
+        "auth.py": "from db import connect\n\ndef login():\n    return connect()\n",
+    }
+    idx = store.start("https://github.com/acme/flat").wait()
+    d = diagram.build_components(idx)
+    assert d["per_file"] is True
+    assert sorted(n["path"] for n in d["nodes"]) == ["app.py", "auth.py", "db.py"]
+    by_id = {n["id"]: n["path"] for n in d["nodes"]}
+    pairs = {(by_id[e["src"]], by_id[e["dst"]]) for e in d["edges"]}
+    assert pairs == {("app.py", "db.py"), ("app.py", "auth.py"), ("auth.py", "db.py")}
+    assert diagram.validate(d, idx) == []
+    assert all(n["url"].startswith("https://github.com/acme/flat/blob/") for n in d["nodes"])
+
+
+def test_diagram_nested_repo_keeps_folder_components(store, gh):
+    gh.files = {f"{d}/m{i}.py": f"def f{i}():\n    return {i}\n" for d in ("api", "core", "web") for i in range(6)}
+    idx = store.start("https://github.com/acme/nested").wait()
+    d = diagram.build_components(idx)
+    assert d["per_file"] is False
+    assert sorted(n["label"] for n in d["nodes"]) == ["api", "core", "web"]

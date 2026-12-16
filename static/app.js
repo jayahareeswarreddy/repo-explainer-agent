@@ -289,7 +289,8 @@ function renderDiagram(d) {
   const v = d.validation || {};
   $("diagTitle").textContent = fileLevel
     ? `${d.nodes.length} files · ${d.edges.length} imports inside this component`
-    : `${d.nodes.length} components · ${d.edges.length} dependencies from ${d.file_edges} import statements` +
+    : (d.per_file ? `${d.nodes.length} files (flat layout: one box per file) · ${d.edges.length} imports`
+                  : `${d.nodes.length} components · ${d.edges.length} dependencies from ${d.file_edges} import statements`) +
       (v.ok === false ? ` · ${v.problems.length} invalid parts removed` : " · validated");
   const sum = $("diagSummary");
   if (!fileLevel && d.summary) { sum.textContent = "✦ " + d.summary; sum.classList.remove("hidden"); } else sum.classList.add("hidden");
@@ -297,7 +298,7 @@ function renderDiagram(d) {
 
   const maxImp = Math.max(1, ...d.nodes.map((n) => n.importance || 0));
   const els = [
-    ...d.nodes.map((n) => ({ data: { id: n.id, label: fileLevel ? n.label : `${n.label}\n${n.file_count} file${n.file_count === 1 ? "" : "s"}`,
+    ...d.nodes.map((n) => ({ data: { id: n.id, label: fileLevel || d.per_file ? n.label : `${n.label}\n${n.file_count} file${n.file_count === 1 ? "" : "s"}`,
       kind: n.kind, w: fileLevel ? 130 : 110 + Math.min(90, Math.sqrt(n.file_count || 1) * 14),
       hgt: fileLevel ? 34 : 46,
       border: 1 + Math.round(((n.importance || 0) / maxImp) * 3) } })),
@@ -327,7 +328,11 @@ function renderDiagram(d) {
   cy.on("mouseout", "node", () => cy.elements().removeClass("faded hot"));
   cy.on("tap", "node", (e) => showNodeDetail(d, e.target.id()));
   cy.on("tap", "edge", (e) => showEdgeDetail(d, e.target.id()));
-  cy.on("dbltap", "node", (e) => { if (!fileLevel) loadDiagram({ component: e.target.id() }); else openFile(e.target.id()); });
+  cy.on("dbltap", "node", (e) => {
+    const id = e.target.id();
+    if (!fileLevel && !d.per_file) loadDiagram({ component: id });
+    else openFile((d.nodes.find((n) => n.id === id) || {}).path || id);
+  });
   const kinds = [...new Set(d.nodes.map((n) => n.kind))];
   put($("diagLegend"), ...kinds.map((k) => h("span", {}, h("i", { style: `background:${KIND_COLORS[k] || "#fff"}` }), k)),
     h("span", {}, "· arrow = imports (number = import statements) · click for evidence · double-click to drill in"));
@@ -343,7 +348,7 @@ function showNodeDetail(d, id) {
   const out = d.edges.filter((e) => e.src === id), inn = d.edges.filter((e) => e.dst === id);
   const name = (cid) => (d.nodes.find((x) => x.id === cid) || {}).label || cid;
   const panel = $("diagDetail");
-  const fileLevel = d.level === "file";
+  const fileLevel = d.level === "file" || !!d.per_file;
   put(panel, 
     h("button", { class: "btn ghost xs", style: "float:right", onclick: () => panel.classList.add("hidden") }, "×"),
     h("h3", {}, n.label), h("span", { class: "kind" }, n.kind),

@@ -24,6 +24,7 @@ button,input,textarea{font:inherit;color:inherit}
 .brand svg{width:22px;height:22px;fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linecap:round}
 .load{display:flex;gap:8px;flex:1;max-width:760px}
 .load input{flex:1;min-width:0;background:var(--muted);border:1px solid var(--border);border-radius:var(--r);padding:8px 12px;font-family:var(--mono);font-size:13px}
+[hidden]{display:none !important}
 .btn{background:var(--accent);color:var(--accent-fg);border:0;border-radius:var(--r);padding:8px 14px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
 .btn:hover{filter:brightness(1.07)} .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--border);font-weight:500;padding:5px 10px}
