@@ -283,11 +283,11 @@ document.querySelectorAll("[data-ctab]").forEach((b) => b.addEventListener("clic
 const KIND_COLORS_BY_THEME = {
   light: { frontend: "#DCE8F7", api: "#F6DCD4", core: "#DCEBDD", data: "#F6E7C8", infra: "#E5E1DA",
            test: "#EADCF2", docs: "#EFEBE0", cli: "#D5EEF0", module: "#FFFFFF", file: "#FFFFFF" },
-  dark:  { frontend: "#22344B", api: "#4A2C26", core: "#25402B", data: "#463A22", infra: "#35312B",
-           test: "#3B2C46", docs: "#2F2B24", cli: "#1E3D40", module: "#2A2620", file: "#2A2620" },
+  dark:  { frontend: "#0F2540", api: "#3A1414", core: "#0E2A17", data: "#33270B", infra: "#1A1A1A",
+           test: "#2A1838", docs: "#141414", cli: "#0B2A2C", module: "#121212", file: "#121212" },
 };
 const isDark = () => document.documentElement.dataset.theme === "dark";
-const kindColor = (k) => (KIND_COLORS_BY_THEME[isDark() ? "dark" : "light"][k]) || (isDark() ? "#2A2620" : "#FFFFFF");
+const kindColor = (k) => (KIND_COLORS_BY_THEME[isDark() ? "dark" : "light"][k]) || (isDark() ? "#121212" : "#FFFFFF");
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 async function loadDiagram(opts = {}) {
@@ -305,6 +305,27 @@ async function loadDiagram(opts = {}) {
   } catch (e) { put($("diagTitle"), h("span", { class: "err" }, "⚠ " + e.message)); }
 }
 
+// Diagram labels: boxes are sized to their text so labels never spill out. Long paths wrap
+// after "/" (zero-width spaces mark the break points) and the box grows to the wrapped height.
+const NODE_CHAR = 6.7, NODE_PAD = 22, NODE_MAX_W = 230, NODE_LINE = 15;
+function nodeBox(label, minW) {
+  const lines = label.split("\n");
+  const longest = Math.max(...lines.map((l) => l.length));
+  const w = Math.max(minW, Math.min(NODE_MAX_W, Math.ceil(longest * NODE_CHAR) + NODE_PAD));
+  const perLine = Math.max(4, Math.floor((w - NODE_PAD) / NODE_CHAR));
+  const rows = lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
+  return { w, hgt: Math.max(34, rows * NODE_LINE + 18) };
+}
+// "skills/reelkit/" shared by every box is shown once in the title instead of in each box
+function sharedFolder(paths) {
+  if (paths.length < 2) return "";
+  const parts = paths.map((p) => p.split("/"));
+  const limit = Math.min(...parts.map((p) => p.length)) - 1;  // leave every label at least one segment
+  let n = 0;
+  while (n < limit && parts.every((p) => p[n] === parts[0][n])) n++;
+  return n ? parts[0].slice(0, n).join("/") + "/" : "";
+}
+
 function renderDiagram(d) {
   const fileLevel = d.level === "file";
   $("diagBack").hidden = !fileLevel;
@@ -320,11 +341,16 @@ function renderDiagram(d) {
   $("diagDetail").classList.add("hidden");
 
   const maxImp = Math.max(1, ...d.nodes.map((n) => n.importance || 0));
+  const prefix = fileLevel || d.per_file ? "" : sharedFolder(d.nodes.map((n) => n.path).filter(Boolean));
+  if (prefix) $("diagTitle").textContent += ` · in ${prefix}`;
   const els = [
-    ...d.nodes.map((n) => ({ data: { id: n.id, label: fileLevel || d.per_file ? n.label : `${n.label}\n${n.file_count} file${n.file_count === 1 ? "" : "s"}`,
-      kind: n.kind, w: fileLevel ? 130 : 110 + Math.min(90, Math.sqrt(n.file_count || 1) * 14),
-      hgt: fileLevel ? 34 : 46,
-      border: 1 + Math.round(((n.importance || 0) / maxImp) * 3) } })),
+    ...d.nodes.map((n) => {
+      const name = n.path && n.label === n.path ? n.path.slice(prefix.length) : n.label;
+      const label = fileLevel || d.per_file ? name : `${name}\n${n.file_count} file${n.file_count === 1 ? "" : "s"}`;
+      const box = nodeBox(label, fileLevel || d.per_file ? 90 : 120);
+      return { data: { id: n.id, label: label.replace(/([/_.-])/g, "$1\u200b"), kind: n.kind, w: box.w, hgt: box.hgt,
+        tw: box.w - NODE_PAD, border: 1 + Math.round(((n.importance || 0) / maxImp) * 3) } };
+    }),
     ...d.edges.map((e) => ({ data: { id: e.id, source: e.src, target: e.dst, count: e.count, label: e.count > 1 ? String(e.count) : "" } })),
   ];
   if (S.cy) S.cy.destroy();
@@ -333,11 +359,11 @@ function renderDiagram(d) {
     container: $("cy"), elements: els, minZoom: 0.15, maxZoom: 3,
     style: [
       { selector: "node", style: { shape: "round-rectangle", "background-color": (n) => kindColor(n.data("kind")),
-        "border-color": isDark() ? "#7A6F5C" : "#8F826A", "border-width": "data(border)", label: "data(label)", "text-wrap": "wrap", "text-max-width": "data(w)",
+        "border-color": isDark() ? "#4A4A4A" : "#8F826A", "border-width": "data(border)", label: "data(label)", "text-wrap": "wrap", "text-max-width": "data(tw)",
         "font-family": "ui-monospace, Consolas, monospace", "font-size": 11, color: cssVar("--fg"), "text-valign": "center",
         width: "data(w)", height: "data(hgt)", padding: "6px" } },
-      { selector: "edge", style: { width: (e) => Math.min(6, 1 + Math.log2(e.data("count") || 1)), "line-color": isDark() ? "#6E6555" : "#B5A88F",
-        "target-arrow-color": isDark() ? "#6E6555" : "#B5A88F", "target-arrow-shape": "triangle", "curve-style": "bezier", label: "data(label)",
+      { selector: "edge", style: { width: (e) => Math.min(6, 1 + Math.log2(e.data("count") || 1)), "line-color": isDark() ? "#5A5A5A" : "#B5A88F",
+        "target-arrow-color": isDark() ? "#5A5A5A" : "#B5A88F", "target-arrow-shape": "triangle", "curve-style": "bezier", label: "data(label)",
         "font-size": 9, color: cssVar("--mfg"), "text-background-color": cssVar("--code-bg"), "text-background-opacity": 1, "text-background-padding": 2 } },
       { selector: ".faded", style: { opacity: 0.18 } },
       { selector: "node:selected", style: { "border-color": cssVar("--accent"), "border-width": 4 } },
