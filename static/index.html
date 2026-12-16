@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Repo Explainer</title>
+<meta name="description" content="Understand any public GitHub repository: architecture diagrams backed by real imports, cited answers verified against the code, execution traces, API maps and security leads.">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <span>Repo Explainer</span>
+  </div>
+  <form id="loadForm" class="load" autocomplete="off">
+    <label class="sr" for="repoInput">GitHub repository URL</label>
+    <input id="repoInput" placeholder="https://github.com/owner/repo  (or owner/repo, /tree/branch, /commit/sha)" spellcheck="false">
+    <button class="btn" id="loadBtn" type="submit">Load</button>
+  </form>
+  <a id="repoBadge" class="badge hidden" target="_blank" rel="noopener"></a>
+</header>
+
+<div id="progress" class="progress hidden" role="status" aria-live="polite">
+  <ol id="stages"></ol>
+  <div class="bar"><span id="barFill"></span></div>
+  <div id="progressMsg" class="muted"></div>
+</div>
+
+<main id="empty" class="empty">
+  <h1>Understand a codebase from its source, not from guesses.</h1>
+  <p>Load a public GitHub repository. Every answer cites exact lines, and each citation is checked against the code the model was shown. Every arrow in the architecture diagram comes from a real import statement you can open.</p>
+  <ul class="features">
+    <li><b>Ask</b> in plain language. Answers stream with verified <code>file:line</code> citations pinned to the commit.</li>
+    <li><b>Diagram</b> components and dependencies, then click, zoom, drill into files and export.</li>
+    <li><b>Investigate</b> a bug from a stack trace, trace execution from a function, or compare two commits.</li>
+    <li><b>Onboard</b> with entry points, key modules, setup commands, API routes and security leads.</li>
+  </ul>
+  <p class="muted">The first load after idle can take ~40s while the free host wakes up.</p>
+</main>
+
+<div id="workspace" class="workspace hidden">
+  <aside class="pane explorer" aria-label="Explorer">
+    <div class="tabs small" role="tablist">
+      <button role="tab" class="tab active" data-ltab="files">Files</button>
+      <button role="tab" class="tab" data-ltab="symbols">Symbols</button>
+    </div>
+    <input id="treeFilter" class="filter" placeholder="Filter files…" aria-label="Filter files">
+    <div id="tree" class="tree" role="tree"></div>
+    <div id="symbolList" class="tree hidden"></div>
+    <div id="repoFacts" class="facts muted"></div>
+  </aside>
+
+  <section class="pane center" aria-label="Views">
+    <div class="tabs" role="tablist">
+      <button role="tab" class="tab active" data-ctab="diagram">Diagram</button>
+      <button role="tab" class="tab" data-ctab="source">Source</button>
+      <button role="tab" class="tab" data-ctab="insights">Insights</button>
+    </div>
+
+    <div id="view-diagram" class="view">
+      <div class="toolbar">
+        <button class="btn ghost" id="diagBack" hidden>← Components</button>
+        <span id="diagTitle" class="muted"></span>
+        <span class="spacer"></span>
+        <label class="toggle"><input type="checkbox" id="diagAux"> tests &amp; docs</label>
+        <button class="btn ghost" id="diagEnrich" title="Ask the LLM to name and describe components (structure stays evidence-based)">✦ Describe with AI</button>
+        <button class="btn ghost" id="diagFit">Fit</button>
+        <div class="menu">
+          <button class="btn ghost" id="diagExportBtn" aria-haspopup="true">Export ▾</button>
+          <div class="menu-list" id="diagExport" hidden>
+            <button data-exp="png">PNG image</button>
+            <button data-exp="mermaid">Copy Mermaid</button>
+            <button data-exp="json">Graph JSON</button>
+          </div>
+        </div>
+      </div>
+      <div id="diagSummary" class="diag-summary hidden"></div>
+      <div class="diag-wrap">
+        <div id="cy" class="cy" aria-label="Architecture diagram"></div>
+        <aside id="diagDetail" class="diag-detail hidden"></aside>
+      </div>
+      <div id="diagLegend" class="legend"></div>
+    </div>
+
+    <div id="view-source" class="view hidden">
+      <div class="toolbar">
+        <span id="srcPath" class="path">Select a file</span>
+        <span id="srcMeta" class="muted"></span>
+        <span class="spacer"></span>
+        <a id="srcGh" class="btn ghost hidden" target="_blank" rel="noopener">Open on GitHub ↗</a>
+      </div>
+      <div class="src-wrap">
+        <pre id="srcCode" class="code"></pre>
+        <aside id="srcSide" class="src-side"></aside>
+      </div>
+    </div>
+
+    <div id="view-insights" class="view hidden">
+      <div class="tabs small">
+        <button class="tab active" data-itab="onboarding">Onboarding</button>
+        <button class="tab" data-itab="api">API map</button>
+        <button class="tab" data-itab="security">Security</button>
+        <button class="tab" data-itab="trace">Trace</button>
+        <button class="tab" data-itab="compare">Compare</button>
+      </div>
+      <div id="insightBody" class="insight"></div>
+    </div>
+  </section>
+
+  <section class="pane chat" aria-label="Chat">
+    <div class="chat-head">
+      <span>Ask the codebase</span>
+      <span class="spacer"></span>
+      <label class="toggle" title="Multi-step agent: searches, reads files and follows dependencies before answering"><input type="checkbox" id="deepMode"> Deep</label>
+      <button class="btn ghost xs" id="newChat" title="Clear conversation memory">New</button>
+    </div>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <form id="askForm" class="ask">
+      <textarea id="question" rows="3" placeholder="Ask about the code, or paste a stack trace…  (Enter to send, Shift+Enter for newline)" aria-label="Question"></textarea>
+      <div class="ask-row">
+        <span class="muted xs" id="askHint">Fast mode: one retrieval + one LLM call</span>
+        <button class="btn" id="askBtn" type="submit">Ask</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<nav class="mobile-tabs hidden" id="mobileTabs" aria-label="Panels">
+  <button data-mtab="explorer">Files</button><button data-mtab="center" class="active">Views</button><button data-mtab="chat">Chat</button>
+</nav>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="/static/vendor/marked.min.js"></script>
+<script src="/static/vendor/purify.min.js"></script>
+<script src="/static/vendor/highlight.min.js"></script>
+<script src="/static/vendor/cytoscape.min.js"></script>
+<script src="/static/vendor/dagre.min.js"></script>
+<script src="/static/vendor/cytoscape-dagre.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

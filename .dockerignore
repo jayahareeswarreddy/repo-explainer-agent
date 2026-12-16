@@ -1,0 +1,13 @@
+.git
+.github
+.cache*
+.venv
+venv
+__pycache__
+*.pyc
+.env
+tests
+eval
+docs
+.attempts
+.owia

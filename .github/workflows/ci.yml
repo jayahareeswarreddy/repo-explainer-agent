@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check repo_explainer tests app.py eval
+      - name: Tests (offline: fake GitHub, scripted LLM, hash embeddings)
+        run: pytest
+      - name: Static security analysis
+        run: bandit -q -r repo_explainer app.py -c pyproject.toml
+      - name: Dependency vulnerability audit
+        run: pip-audit -r requirements.txt
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t repo-explainer .
+      - name: Container starts and is healthy
+        run: |
+          docker run -d -p 8000:8000 --name rx repo-explainer
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/healthz && exit 0; sleep 1; done
+          docker logs rx; exit 1
+
+  eval:
+    # Retrieval benchmark against pinned commits of real repos (needs network, no API keys).
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python eval/run_eval.py
+      - run: cat eval/results.md >> "$GITHUB_STEP_SUMMARY"
