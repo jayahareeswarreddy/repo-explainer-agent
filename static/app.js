@@ -78,6 +78,7 @@ function setStage(name, cls) {
 async function loadRepo(url) {
   if (S.busy) return;
   S.busy = true; $("loadBtn").disabled = true;
+  S.explicitRef = /\/(tree|commit|blob)\/|@[0-9a-f]{7,40}$/i.test(url);  // did the user pick a branch/commit?
   $("progress").classList.remove("hidden");
   put($("stages"), ...STAGES.map(([, label]) => h("li", {}, label)));
   setStage("resolve"); $("progressMsg").textContent = "Starting…";
@@ -126,7 +127,7 @@ async function drainPending() {
 
 async function onRepoReady(summary) {
   S.key = summary.key; S.summary = summary; S.file = null; S.component = null;
-  const u = new URL(location.href); u.searchParams.set("repo", `${summary.repo}/tree/${summary.branch}`); history.replaceState(null, "", u);
+  const u = new URL(location.href); u.searchParams.set("repo", S.explicitRef ? `${summary.repo}/tree/${summary.branch}` : summary.repo); history.replaceState(null, "", u);
   $("empty").classList.add("hidden"); $("workspace").classList.remove("hidden"); $("mobileTabs").classList.remove("hidden");
   const badge = $("repoBadge");
   badge.textContent = `${summary.repo} @ ${summary.branch} · ${summary.sha.slice(0, 7)}`;
